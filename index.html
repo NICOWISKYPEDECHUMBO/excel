@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>PDF → Painel + OCR + Filtros + Export XLSX/DOCX + MiniMapa</title>
+<style>
+  :root{
+    --bg1:#2b2f36; --bg2:#1f2329; --accent:#00e676; --accent2:#00c853;
+    --panel:#0d1117; --card:rgba(255,255,255,.06); --border:rgba(255,255,255,.1);
+  }
+  *{box-sizing:border-box}
+  body{font-family:Arial, sans-serif; background:linear-gradient(135deg,var(--bg1),var(--bg2)); color:#fff; margin:0; display:flex; justify-content:center; padding:18px 0;}
+  .container{width:98%; max-width:1400px; background:rgba(0,0,0,.28); border-radius:12px; padding:18px; box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  header{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap}
+  h1{margin:0;font-size:20px}
+  .sub{opacity:.85;font-size:13px;margin-top:4px}
+  .panel{margin-top:12px;background:var(--panel);border-radius:12px;border:1px solid var(--border);overflow:hidden}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid var(--border)}
+  .panel-title{font-weight:700}
+  .panel-body{padding:12px;max-height:60vh;overflow:auto}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+  input,select,textarea,button{font-size:14px}
+  input[type=file]{background:#fff;color:#333;border-radius:8px;padding:8px}
+  select,input[type=text],input[type=number],textarea{padding:8px;border-radius:8px;border:0;}
+  button{background:var(--accent);border:0;padding:8px 12px;border-radius:8px;color:#000;font-weight:800;cursor:pointer}
+  button.btn-secondary{background:rgba(255,255,255,.12);color:#fff}
+  .bar{height:10px;background:rgba(255,255,255,.12);border-radius:999px;overflow:hidden}
+  .bar>span{display:block;height:100%;width:0;background:#fff;border-radius:999px;transition:width .25s}
+  .error{background:#ff3b30;color:#fff;padding:8px;border-radius:8px;font-size:13px;display:none;margin-top:8px;white-space:pre-wrap}
+  .card{background:var(--card);border-radius:10px;padding:10px;border:1px solid var(--border)}
+  .table-wrap{max-height:320px;overflow:auto;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:#0f1317;margin-top:10px}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:8px;border:1px solid rgba(255,255,255,.06);font-size:13px;vertical-align:top}
+  th{position:sticky;top:0;background:#13181d}
+  .filters-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+  @media(max-width:1100px){ .filters-grid{grid-template-columns:repeat(2,1fr)} }
+  /* MINI MAP */
+  .race-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:12px;direction:rtl;margin-top:10px}
+  .race-tile{background:rgba(255,255,255,.04);border-radius:12px;padding:10px;position:relative;cursor:pointer;display:flex;flex-direction:column;align-items:center;direction:ltr}
+  .race-runner{font-size:40px;transition:transform .9s}
+  .race-tile.running .race-runner{transform:translateX(-70%);}
+  .race-done{background:#ffd54f;color:#000;border:2px solid #ffca28}
+  .race-badge-mini{position:absolute;right:8px;top:8px;background:#ffd54f;color:#000;padding:2px 6px;border-radius:999px;font-weight:700}
+  .muted{opacity:.7}
+</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>PDF → Painel + OCR + Filtros + Export</h1>
+        <div class="sub">Até 50 PDFs • OCR Tesseract.js • Export XLSX / DOCX • Mostra todas as páginas</div>
+      </div>
+      <div style="min-width:260px">
+        <div style="font-size:13px;margin-bottom:6px" id="progressText"></div>
+        <div class="bar"><span id="progressBar"></span></div>
+      </div>
+    </header>
+
+    <!-- CONTROLES -->
+    <div class="panel" style="margin-top:12px">
+      <div class="panel-head">
+        <div class="panel-title">Controles</div>
+        <div style="margin-left:auto;font-size:13px;opacity:.85">Escolha até 50 arquivos e clique Processar</div>
+      </div>
+      <div class="panel-body">
+        <div class="row">
+          <input id="fileInput" type="file" accept="application/pdf" multiple />
+          <select id="langSelect" title="Idioma OCR">
+            <option value="por+eng" selected>PT+EN</option>
+            <option value="por">PT</option>
+            <option value="eng">EN</option>
+            <option value="spa">ES</option>
+          </select>
+          <select id="modeSelect">
+            <option value="auto" selected>Auto (PDF text / OCR se necessário)</option>
+            <option value="text">Somente texto PDF</option>
+            <option value="ocr">Forçar OCR</option>
+          </select>
+          <input id="dpiInput" type="number" min="72" max="360" step="1" value="200" style="width:110px" title="DPI"/>
+          <label style="display:flex;align-items:center;gap:6px"><input id="hiQuality" type="checkbox" checked/> Alta precisão</label>
+          <select id="psmSelect" style="width:200px">
+            <option value="3">PSM 3 — autom.</option>
+            <option value="6" selected>PSM 6 — bloco texto</option>
+            <option value="11">PSM 11 — linha</option>
+            <option value="12">PSM 12 — palavra</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <button id="processBtn">Processar PDF(s)</button>
+          <button id="clearBtn" class="btn-secondary">Limpar painel</button>
+        </div>
+
+        <div class="row">
+          <div style="flex:1">
+            <div style="margin-bottom:6px;font-weight:700">Filtros (10) — “tipo Word”: cada campo é “CONTÉM”, todos combinam (AND)</div>
+            <div class="filters-grid">
+              <input id="flt_file" placeholder="1) Arquivo contém...">
+              <input id="flt_folder" placeholder="2) Pasta = (ex.: Padrão)">
+              <input id="flt_term1" placeholder="3) Termo 1">
+              <input id="flt_term2" placeholder="4) Termo 2">
+              <input id="flt_term3" placeholder="5) Termo 3">
+              <input id="flt_term4" placeholder="6) Termo 4">
+              <input id="flt_term5" placeholder="7) Termo 5">
+              <select id="flt_ocr">
+                <option value="">8) OCR? (qualquer)</option>
+                <option value="sim">Sim</option>
+                <option value="nao">Não</option>
+              </select>
+              <input id="flt_lenmin" type="number" placeholder="9) Tamanho mín. da linha">
+              <input id="flt_regex" placeholder="10) Regex (ex: ^\\d{2}/\\d{2})">
+            </div>
+            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+              <button id="applyFiltersBtn" class="btn-secondary">Aplicar filtros</button>
+              <button id="clearFiltersBtn" class="btn-secondary">Limpar filtros</button>
+              <button id="exportCsvBtn">Exportar CSV</button>
+              <button id="exportXlsxBtn">Exportar XLSX</button>
+              <button id="exportDocxBtn">Exportar DOCX (Word)</button>
+            </div>
+            <div id="rowsInfo" style="margin-top:8px;font-size:13px;opacity:.9">Linhas: 0 (0 após filtros)</div>
+          </div>
+        </div>
+
+        <div class="error" id="errorBox"></div>
+      </div>
+    </div>
+
+    <!-- PAINEL DE PÁGINAS -->
+    <div class="panel" style="margin-top:12px">
+      <div class="panel-head"><div class="panel-title">Painel — Todas as páginas lidas</div></div>
+      <div class="panel-body" id="docsPanel">
+        <div class="muted">Nenhum documento processado.</div>
+      </div>
+    </div>
+
+    <!-- TABELA E MINI MAPA -->
+    <div style="display:grid;grid-template-columns:1fr 360px;gap:12px;margin-top:12px">
+      <div>
+        <div class="card">
+          <div style="font-weight:700;margin-bottom:8px">Tabela — todas as linhas extraídas</div>
+          <div class="table-wrap">
+            <table id="rowsTable">
+              <thead><tr><th>#</th><th>Arquivo</th><th>Pasta</th><th>Página</th><th>#Linha</th><th>Texto</th><th>Fonte</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="filterMini" class="card" style="margin-top:10px; display:none"></div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <div style="font-weight:700">Pastas & Bonecos</div>
+            <div style="font-size:12px;opacity:.85" id="countsText">Total: 0 | Pasta: 0</div>
+          </div>
+          <div style="margin-top:8px">
+            <select id="folderSelect"></select>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <input id="newFolderInput" placeholder="Nova pasta">
+              <button id="addFolderBtn" class="btn-secondary">Add</button>
+              <button id="deleteFolderBtn" class="btn-secondary">Excluir</button>
+            </div>
+          </div>
+          <div style="margin-top:10px">
+            <div style="font-weight:700;margin-bottom:6px">Mini Mapa</div>
+            <div class="race-grid" id="raceGrid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer style="margin-top:12px;text-align:center;opacity:.8">Cole inteiro e rode. Qualquer coisa, me diga o termo que não filtra que eu ajusto.</footer>
+  </div>
+
+  <!-- libs -->
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script>try{pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"}catch(e){}</script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx@7.6.1/build/index.umd.js"></script>
+
+<script>
+/* ================== REFS & STATE ================== */
+const $=id=>document.getElementById(id);
+const fileInput=$('fileInput'), processBtn=$('processBtn'), clearBtn=$('clearBtn');
+const docsPanel=$('docsPanel'), progressText=$('progressText'), progressBar=$('progressBar'), errorBox=$('errorBox');
+const rowsTableBody=$('rowsTable').querySelector('tbody'), rowsInfoEl=$('rowsInfo');
+const applyFiltersBtn=$('applyFiltersBtn'), clearFiltersBtn=$('clearFiltersBtn');
+const exportCsvBtn=$('exportCsvBtn'), exportXlsxBtn=$('exportXlsxBtn'), exportDocxBtn=$('exportDocxBtn');
+const flt_file=$('flt_file'), flt_folder=$('flt_folder'), flt_term1=$('flt_term1'), flt_term2=$('flt_term2'), flt_term3=$('flt_term3'), flt_term4=$('flt_term4'), flt_term5=$('flt_term5'), flt_ocr=$('flt_ocr'), flt_lenmin=$('flt_lenmin'), flt_regex=$('flt_regex');
+const folderSelect=$('folderSelect'), newFolderInput=$('newFolderInput'), addFolderBtn=$('addFolderBtn'), deleteFolderBtn=$('deleteFolderBtn'), countsText=$('countsText');
+const raceGrid=$('raceGrid');
+
+const LS_KEY = 'pdf_panel_v2_state';
+let processedDocs = []; // [{name, texts:[]}]
+let extractedRows = []; // {fileName, folder, page, line, text, source, usedOCR}
+let filteredRows = [];
+let lists = { folders: { 'Padrão': [] }, currentFolder: 'Padrão' };
+let race = [];
+let defaultEmoji = '📄';
+
+/* ================== STORAGE ================== */
+function saveState(){ try{ localStorage.setItem(LS_KEY, JSON.stringify({lists, processedDocs, extractedRows, race, defaultEmoji})); }catch{} }
+function loadState(){ try{ const s = localStorage.getItem(LS_KEY); if(s){ const o=JSON.parse(s); lists=o.lists||lists; processedDocs=o.processedDocs||[]; extractedRows=o.extractedRows||[]; race=o.race||[]; defaultEmoji=o.defaultEmoji||defaultEmoji; } }catch{} }
+
+/* ================== HELPERS ================== */
+function setProgress(text, pct){ progressText.textContent = text||''; if(typeof pct==='number'){ progressBar.style.width = Math.round(Math.max(0,Math.min(100,pct*100)))+'%'; } }
+function showError(msg){ errorBox.style.display='block'; errorBox.textContent = msg; }
+function clearError(){ errorBox.style.display='none'; errorBox.textContent=''; }
+function ensureFolder(n){ if(!n) n='Padrão'; if(!lists.folders[n]) lists.folders[n]=[]; return n; }
+function rebuildFolderSelect(){ folderSelect.innerHTML=''; Object.keys(lists.folders).forEach(k=>{ const o=document.createElement('option'); o.value=k; o.textContent=k; folderSelect.appendChild(o); }); folderSelect.value = lists.currentFolder || Object.keys(lists.folders)[0]; updateCounts(); }
+function updateCounts(){ const total = Object.values(lists.folders).reduce((a,b)=>a+b.length,0); const items = lists.folders[lists.currentFolder]||[]; countsText.textContent = `Total: ${total} | Pasta: ${items.length}`; }
+function escapeHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+/* normalização para busca (sem acento/case) */
+function norm(s){
+  return (s??"").toString()
+    .normalize("NFD").replace(/\p{Diacritic}/gu,"")
+    .toLowerCase().replace(/\s+/g," ").trim();
+}
+function rowKey(r){ return `${r.fileName}__${r.page}__${r.line}__${norm(r.text)}`; }
+
+/* ================== RENDER PAINEL ================== */
+function renderDocsPanel(){
+  docsPanel.innerHTML='';
+  if(!processedDocs.length){
+    docsPanel.innerHTML = '<div class="muted">Nenhum documento processado.</div>';
+    return;
+  }
+  for(const doc of processedDocs){
+    const wrap = document.createElement('div');
+    wrap.className='card';
+    const detailsDoc = document.createElement('details');
+    detailsDoc.open = true;
+    const sum = document.createElement('summary');
+    sum.textContent = `${doc.name} — ${doc.texts.length} pág.`;
+    detailsDoc.appendChild(sum);
+
+    // páginas
+    doc.texts.forEach((txt, idx)=>{
+      const d = document.createElement('details');
+      d.open = (idx===0);
+      const s = document.createElement('summary');
+      s.textContent = `Página ${idx+1}`;
+      const body = document.createElement('div');
+      body.style.whiteSpace='pre-wrap';
+      body.style.padding='10px';
+      body.style.background='#0f1317';
+      body.style.border='1px solid rgba(255,255,255,.06)';
+      body.textContent = txt || '(vazio)';
+      d.appendChild(s); d.appendChild(body);
+      detailsDoc.appendChild(d);
+    });
+
+    wrap.appendChild(detailsDoc);
+    docsPanel.appendChild(wrap);
+  }
+}
+
+/* ================== RENDER TABELA ================== */
+function renderRows(rows){
+  const arr = rows || extractedRows;
+  rowsTableBody.innerHTML='';
+  arr.forEach((r, idx)=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx+1}</td>
+      <td>${r.fileName}</td>
+      <td>${r.folder||''}</td>
+      <td>${r.page}</td>
+      <td>${r.line}</td>
+      <td>${escapeHtml(r.text)}</td>
+      <td>${r.source}</td>`;
+    rowsTableBody.appendChild(tr);
+  });
+  filteredRows = arr;
+  rowsInfoEl.textContent = `Linhas: ${extractedRows.length} (${filteredRows.length} após filtros)`;
+}
+
+/* mini-tabela de filtro (amostra) */
+function renderFilterMini(rows){
+  const box = $('filterMini');
+  if(!box) return;
+  const arr = rows || [];
+  if(!arr.length){ box.style.display='block'; box.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Mini-tabela do filtro — 0 linhas</div><div class="muted">Sem resultados.</div>`; return; }
+  const sample = arr.slice(0,50);
+  let html = `<div style="font-weight:700;margin-bottom:6px">Mini-tabela do filtro — ${arr.length} linhas</div>`;
+  html += `<div class="table-wrap" style="max-height:220px"><table style="width:100%;border-collapse:collapse">
+      <thead><tr><th>#</th><th>Arquivo</th><th>Pág</th><th>#Linha</th><th>Texto</th></tr></thead><tbody>`;
+  sample.forEach((r,i)=>{
+    html += `<tr>
+      <td>${i+1}</td>
+      <td>${r.fileName}</td>
+      <td>${r.page}</td>
+      <td>${r.line}</td>
+      <td>${escapeHtml(r.text)}</td>
+    </tr>`;
+  });
+  html += `</tbody></table></div>`;
+  if(arr.length>sample.length){
+    html += `<div style="font-size:12px;opacity:.8;margin-top:4px">Mostrando 50 de ${arr.length} linhas.</div>`;
+  }
+  box.style.display='block';
+  box.innerHTML = html;
+}
+
+/* ================== FILTROS (tipo Word) ================== */
+function applyFilters(){
+  clearError();
+  const f_file   = norm(flt_file.value);
+  const f_folder = (flt_folder.value||'').trim();
+  const f_terms  = [flt_term1,flt_term2,flt_term3,flt_term4,flt_term5].map(i=>norm(i.value)).filter(Boolean);
+  const f_ocr    = (flt_ocr.value||'').trim(); // '', 'sim', 'nao'
+  const f_lenmin = parseInt(flt_lenmin.value||'0',10) || 0;
+  const f_regexS = (flt_regex.value||'').trim();
+  let rgx=null; if(f_regexS){ try{ rgx=new RegExp(f_regexS,'i'); }catch(e){ showError('Regex inválido: '+e.message); return; } }
+
+  const out = [];
+  for(const r of extractedRows){
+    const nFile   = norm(r.fileName);
+    const nText   = norm(r.text);
+    if(f_file && !nFile.includes(f_file)) continue;
+    if(f_folder && (r.folder||'') !== f_folder) continue;
+    let ok=true; for(const t of f_terms){ if(!nText.includes(t)){ ok=false; break; } }
+    if(!ok) continue;
+    if(f_ocr==='sim' && !r.usedOCR) continue;
+    if(f_ocr==='nao' && r.usedOCR) continue;
+    if(f_lenmin>0 && (r.text||'').length < f_lenmin) continue;
+    if(rgx && !(rgx.test(r.text) || rgx.test(r.fileName))) continue;
+    out.push(r);
+  }
+
+  renderRows(out);
+  renderFilterMini(out);
+  saveState();
+}
+
+/* ================== EXPORTS ================== */
+function exportCSV(rows){
+  const arr = (rows && rows.length)?rows:filteredRows.length?filteredRows:extractedRows;
+  if(!arr.length){ alert('Nada para exportar'); return; }
+  const header = ['Arquivo','Pasta','Página','#Linha','Texto','Fonte'];
+  const lines = [header.join(';')].concat(arr.map(r => {
+    const safe = (r.text||'').replace(/"/g,'""');
+    return [r.fileName, r.folder||'', r.page, r.line, `"${safe}"`, r.source].join(';');
+  }));
+  const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'extracao.csv'; a.click();
+}
+function exportXLSX(rows){
+  const arr = (rows && rows.length)?rows:filteredRows.length?filteredRows:extractedRows;
+  if(!arr.length){ alert('Nada para exportar'); return; }
+  const wsData = [['Arquivo','Pasta','Página','#Linha','Texto','Fonte']];
+  arr.forEach(r=> wsData.push([r.fileName, r.folder||'', r.page, r.line, r.text, r.source]));
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Extração');
+  XLSX.writeFile(wb, 'extracao.xlsx');
+}
+async function exportDocxRows(rows){
+  const arr = (rows && rows.length)?rows:filteredRows.length?filteredRows:extractedRows;
+  if(!arr.length){ alert('Nada para exportar'); return; }
+  if(!window.docx){ alert('biblioteca docx não carregada'); return; }
+  const { Document, Packer, Paragraph, Table, TableRow, TableCell, WidthType } = docx;
+
+  const headerRow = new TableRow({ children: [
+    new TableCell({ children:[new Paragraph('Arquivo')], width:{size:20,type:WidthType.PERCENTAGE}}),
+    new TableCell({ children:[new Paragraph('Pasta')], width:{size:15,type:WidthType.PERCENTAGE}}),
+    new TableCell({ children:[new Paragraph('Página')], width:{size:10,type:WidthType.PERCENTAGE}}),
+    new TableCell({ children:[new Paragraph('#Linha')], width:{size:10,type:WidthType.PERCENTAGE}}),
+    new TableCell({ children:[new Paragraph('Texto')], width:{size:35,type:WidthType.PERCENTAGE}}),
+    new TableCell({ children:[new Paragraph('Fonte')], width:{size:10,type:WidthType.PERCENTAGE}}),
+  ]});
+  const tableRows = [ headerRow ];
+  for(const r of arr){
+    tableRows.push(new TableRow({ children:[
+      new TableCell({ children:[ new Paragraph(r.fileName) ]}),
+      new TableCell({ children:[ new Paragraph(r.folder||'') ]}),
+      new TableCell({ children:[ new Paragraph(String(r.page)) ]}),
+      new TableCell({ children:[ new Paragraph(String(r.line)) ]}),
+      new TableCell({ children:[ new Paragraph(r.text) ]}),
+      new TableCell({ children:[ new Paragraph(r.source) ]}),
+    ]}));
+  }
+  const table = new Table({ rows: tableRows, width: { size: 100, type: WidthType.PERCENTAGE } });
+  const doc = new Document({ sections: [{ properties: {}, children: [ new Paragraph({ text: "Extração de PDF" }), table ] }]});
+  const blob = await Packer.toBlob(doc);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'extracao.docx'; a.click();
+}
+
+/* ================== PDF & OCR ================== */
+async function extractTextViaPDFjs(page){
+  const tc = await page.getTextContent({normalizeWhitespace:true});
+  const items = (tc.items||[]).map(it => ({ str: it.str||'', x:(it.transform&&it.transform[4])||0, y:(it.transform&&it.transform[5])||0 }));
+  const tol = 3;
+  items.sort((a,b)=> b.y - a.y || a.x - b.x);
+  const lines = [];
+  for(const it of items){
+    let line = lines.find(l=>Math.abs(l.y - it.y) <= tol);
+    if(!line){ line = { y: it.y, parts: [] }; lines.push(line); }
+    line.parts.push(it);
+  }
+  const text = lines.map(l => l.parts.sort((a,b)=>a.x-b.x).map(p=>p.str).join(' ').replace(/\s+/g,' ').trim()).join('\n');
+  return text.trim();
+}
+async function ocrPageViaTesseract(page, lang, scale, psm, hi){
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d',{ willReadFrequently:true });
+  canvas.width = Math.floor(viewport.width); canvas.height = Math.floor(viewport.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  const png = canvas.toDataURL('image/png');
+  const opts = { logger: m => { if(m.status==='recognizing text' && m.progress!=null) setProgress(`OCR ${Math.round(m.progress*100)}%`, null); } };
+  if(hi) opts.tessedit_pageseg_mode = Number(psm)||6;
+  const res = await Tesseract.recognize(png, lang, opts);
+  return (res?.data?.text||'').replace(/\s+\n/g,'\n').trim();
+}
+function splitLinesToRows({fileName, folder, pageIndex, text, usedOCR}){
+  const src = usedOCR ? 'OCR' : 'PDF';
+  const parts = (text||'').split(/\r?\n/);
+  const rows = [];
+  for(let i=0;i<parts.length;i++){
+    const lineTxt = (parts[i]||'').trim();
+    if(!lineTxt) continue;
+    rows.push({ fileName, folder, page: pageIndex+1, line: i+1, text: lineTxt, source: src, usedOCR: !!usedOCR });
+  }
+  return rows;
+}
+
+/* ================== PROCESSAMENTO (SEM DUPLICAR) ================== */
+async function processFile(file){
+  try{
+    setProgress(`Abrindo ${file.name}`, 0);
+    const ab = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data:ab}).promise;
+    const total = pdf.numPages;
+
+    // remove versões antigas desse arquivo
+    processedDocs = processedDocs.filter(d => d.name !== file.name);
+    extractedRows = extractedRows.filter(r => r.fileName !== file.name);
+
+    const lang = $('langSelect').value || 'por+eng';
+    const mode = $('modeSelect').value || 'auto';
+    let dpi = Math.max(72, Math.min(360, parseInt($('dpiInput').value||'200',10)));
+    if($('hiQuality').checked) dpi = Math.max(dpi, 240);
+    const scale = dpi/72;
+    const psm = Number($('psmSelect').value || 6);
+
+    const texts = [];
+    let usedOCRDoc = false;
+    const seen = new Set(); // evita linhas repetidas no mesmo doc
+
+    for(let i=1;i<=total;i++){
+      setProgress(`${file.name} — pág ${i}/${total}`, (i-1)/total);
+      const page = await pdf.getPage(i);
+      let t = '', didOCR=false;
+      if(mode !== 'ocr'){
+        try{ t = await extractTextViaPDFjs(page); }catch{}
+      }
+      const empty = !t || t.replace(/\s/g,'') === '';
+      if(mode === 'ocr' || (mode === 'auto' && empty)){
+        try{ t = await ocrPageViaTesseract(page, lang, scale, psm, $('hiQuality').checked); didOCR = true; }
+        catch{ t = '(erro OCR)'; didOCR = true; }
+      }
+      if(didOCR) usedOCRDoc = true;
+      texts.push(t||'');
+
+      const folder = lists.currentFolder || 'Padrão';
+      const rows = splitLinesToRows({ fileName: file.name, folder, pageIndex:i-1, text: t||'', usedOCR: didOCR });
+      for(const r of rows){
+        const k = rowKey(r);
+        if(!seen.has(k)){ seen.add(k); extractedRows.push(r); }
+      }
+    }
+
+    // salva doc
+    const docObj = { name: file.name, texts: texts.slice() };
+    processedDocs.push(docObj);
+
+    // mini-mapa
+    const exRunner = race.find(x=>x.fileName===file.name);
+    if(exRunner){ exRunner.usedOCR = exRunner.usedOCR || usedOCRDoc; }
+    else { addRunnerFromPDF(file.name, usedOCRDoc); }
+
+    // boneco
+    const folder=lists.currentFolder || 'Padrão'; ensureFolder(folder);
+    const bucket = lists.folders[folder];
+    const idx = bucket.findIndex(x=>x.fileName===file.name);
+    const snap = { meta:{ name:file.name, pages:texts.length }, texts:texts.slice() };
+    if(idx>=0) bucket[idx].snapshot = snap;
+    else bucket.push({ id:'id_'+Math.random().toString(36).slice(2,9), emoji: defaultEmoji, name:file.name.replace(/\.pdf$/i,''), fileName:file.name, folder, snapshot:snap });
+
+    saveState();
+  }catch(e){
+    showError('Erro processando '+file.name+': '+(e.message||e));
+  }
+}
+
+async function processMultipleFiles(){
+  clearError();
+  const files = Array.from(fileInput.files||[]);
+  if(!files.length){ alert('Escolha pelo menos 1 PDF'); return; }
+  if(files.length>50){ alert('Limite por lote: 50 arquivos'); return; }
+  for(let i=0;i<files.length;i++){
+    setProgress(`Processando ${i+1}/${files.length} — ${files[i].name}`, i/files.length);
+    await processFile(files[i]);
+  }
+  setProgress('✅ Lote finalizado', 1);
+  renderDocsPanel();
+  renderRows(extractedRows);
+  renderFilterMini(extractedRows);
+  rebuildFolderSelect();
+  renderRace();
+  saveState();
+}
+
+/* ================== BONECOS & MINI MAP ================== */
+function addRunnerFromPDF(fileName, usedOCR){
+  if(race.some(x=>x.fileName===fileName)) return;
+  race.push({ id:'r_'+Math.random().toString(36).slice(2,9), fileName, name: fileName.replace(/\.pdf$/i,''), done:false, usedOCR: !!usedOCR });
+  saveState(); renderRace();
+}
+function renderRace(){
+  raceGrid.innerHTML = '';
+  for(const r of race){
+    const tile = document.createElement('div'); tile.className='race-tile' + (r.done?' race-done':'');
+    tile.title = r.done ? 'Concluído':'Clique para concluir';
+    const badge = document.createElement('div'); badge.className='race-badge-mini'; badge.textContent = r.usedOCR ? 'OCR' : 'PDF';
+    const name = document.createElement('div'); name.style.fontWeight='700'; name.style.textAlign='center'; name.style.padding='6px 2px'; name.textContent = r.name || r.fileName;
+    const runner = document.createElement('div'); runner.className='race-runner'; runner.textContent = '🏃';
+    if(r.done) runner.style.display='none';
+    tile.appendChild(badge); tile.appendChild(name); tile.appendChild(runner);
+    tile.onclick = ()=>{
+      if(r.done) return;
+      tile.classList.add('running');
+      setTimeout(()=>{ r.done = true; tile.classList.remove('running'); tile.classList.add('race-done'); runner.style.display='none'; saveState(); }, 920);
+    };
+    raceGrid.appendChild(tile);
+  }
+}
+
+/* ================== LISTAS (pastas) ================== */
+function renderFoldersAndList(){
+  rebuildFolderSelect();
+  updateCounts();
+}
+
+/* ================== EVENTS ================== */
+processBtn.addEventListener('click', async ()=>{ try{ await processMultipleFiles(); }catch(e){ showError('Erro: '+(e.message||e)); } });
+clearBtn.addEventListener('click', ()=>{ if(confirm('Limpar tudo?')){ processedDocs=[]; extractedRows=[]; filteredRows=[]; lists={ folders:{ 'Padrão': [] }, currentFolder:'Padrão' }; race=[]; defaultEmoji='📄'; docsPanel.innerHTML='<div class="muted">Nenhum documento processado.</div>'; renderRows([]); renderFilterMini([]); renderRace(); rebuildFolderSelect(); saveState(); } });
+
+applyFiltersBtn.addEventListener('click', applyFilters);
+clearFiltersBtn.addEventListener('click', ()=>{ [flt_file, flt_folder, flt_term1, flt_term2, flt_term3, flt_term4, flt_term5, flt_ocr, flt_lenmin, flt_regex].forEach(i=>i.value=''); renderRows(extractedRows); renderFilterMini(extractedRows); });
+
+exportCsvBtn.addEventListener('click', ()=>exportCSV(filteredRows.length?filteredRows:extractedRows));
+exportXlsxBtn.addEventListener('click', ()=>exportXLSX(filteredRows.length?filteredRows:extractedRows));
+exportDocxBtn.addEventListener('click', ()=>exportDocxRows(filteredRows.length?filteredRows:extractedRows));
+
+addFolderBtn.addEventListener('click', ()=>{ const n=(newFolderInput.value||'').trim(); if(!n) return; if(!lists.folders[n]) lists.folders[n]=[]; lists.currentFolder=n; rebuildFolderSelect(); saveState(); newFolderInput.value=''; });
+deleteFolderBtn.addEventListener('click', ()=>{ const cur = folderSelect.value; if(cur==='Padrão'){ alert('Não pode excluir Padrão'); return; } if(confirm('Excluir pasta '+cur+'?')){ delete lists.folders[cur]; lists.currentFolder='Padrão'; rebuildFolderSelect(); saveState(); } });
+folderSelect.addEventListener('change', ()=>{ lists.currentFolder = folderSelect.value; saveState(); renderFoldersAndList(); });
+
+/* ================== INIT ================== */
+loadState();
+renderDocsPanel();
+renderRows(extractedRows);
+renderFilterMini(extractedRows);
+rebuildFolderSelect();
+renderRace();
+renderFoldersAndList();
+</script>
+</body>
+</html>
